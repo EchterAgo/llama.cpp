@@ -1798,10 +1798,35 @@ static void res_err(std::unique_ptr<server_http_res> & res, const json & error_d
     res->data = safe_json_to_str({{ "error", error_data }});
 }
 
+// find the most recently used model that is currently loaded
+static std::optional<std::string> get_current_model(server_models & models) {
+    auto all = models.get_all_meta();
+    if (all.empty()) {
+        return std::nullopt;
+    }
+    std::string mru_name;
+    int64_t mru_last_used = 0;
+    for (const auto & m : all) {
+        if (m.is_ready() && m.last_used > mru_last_used) {
+            mru_name = m.name;
+            mru_last_used = m.last_used;
+        }
+    }
+    if (mru_name.empty()) {
+        return std::nullopt;
+    }
+    return mru_name;
+}
+
 static bool router_validate_model(std::string & name, server_models & models, bool models_autoload, std::unique_ptr<server_http_res> & res) {
-    if (name.empty()) {
-        res_err(res, format_error_response("model name is missing from the request", ERROR_TYPE_INVALID_REQUEST));
-        return false;
+    // resolve "current" or empty model name to the most recently used loaded model
+    if (name.empty() || name == "current") {
+        auto current = get_current_model(models);
+        if (!current.has_value()) {
+            res_err(res, format_error_response("no model is currently loaded", ERROR_TYPE_INVALID_REQUEST));
+            return false;
+        }
+        name = current.value();
     }
     auto meta = models.get_meta(name);
     if (!meta.has_value()) {
